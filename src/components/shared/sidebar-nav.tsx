@@ -28,7 +28,7 @@ export function SidebarNav() {
   const pathname = usePathname()
 
   return (
-    <nav className="bg-sidebar text-sidebar-foreground flex h-full w-60 shrink-0 flex-col gap-1 border-r p-4">
+    <nav className="bg-sidebar text-sidebar-foreground flex w-60 shrink-0 flex-col gap-1 border-r p-4">
       <div className="mb-4 px-2 text-lg font-semibold">OVGS</div>
       {navItems.map(({ href, label, icon: Icon }) => {
         const isActive =
