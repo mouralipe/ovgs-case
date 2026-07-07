@@ -39,18 +39,18 @@ Não há variáveis de ambiente nem banco de dados externo: a "API" roda dentro 
 
 ## Stack e por quê
 
-| Decisão | Escolha | Justificativa |
-|---|---|---|
-| Framework | Next.js 15 (App Router) | Requisito da vaga. App Router é o padrão atual. |
-| Linguagem | TypeScript (strict) | Requisito da vaga. Tipos do domínio compartilhados entre UI e mock API. |
-| UI | Tailwind CSS + shadcn/ui | Componentes acessíveis e consistentes sem custo de design. |
-| Server state | TanStack React Query | Cache, loading/error states e invalidação declarativa das chamadas à API. |
-| UI state global | Redux Toolkit (sem Saga) | Só para estado de UI (filtros do Monitoramento). Saga seria overengineering num MVP sem side effects complexos — React Query já cobre o assíncrono. |
-| Formulários | React Hook Form + Zod | Requisito da vaga + validação tipada reaproveitada entre form e API. |
-| Mock backend | Next.js Route Handlers (`/api/*`) | API REST real, consumida via HTTP (`fetch`), não uma simulação em memória do lado do cliente. Dados em memória com seed. Funciona na Vercel sem configuração adicional. |
-| Testes | Jest + React Testing Library | Diferencial citado no desafio. |
-| CI | GitHub Actions | Lint + type-check + testes + build a cada push/PR. |
-| Deploy | Vercel | Deploy automático a partir do GitHub. |
+| Decisão         | Escolha                           | Justificativa                                                                                                                                                           |
+| --------------- | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Framework       | Next.js 15 (App Router)           | Requisito da vaga. App Router é o padrão atual.                                                                                                                         |
+| Linguagem       | TypeScript (strict)               | Requisito da vaga. Tipos do domínio compartilhados entre UI e mock API.                                                                                                 |
+| UI              | Tailwind CSS + shadcn/ui          | Componentes acessíveis e consistentes sem custo de design.                                                                                                              |
+| Server state    | TanStack React Query              | Cache, loading/error states e invalidação declarativa das chamadas à API.                                                                                               |
+| UI state global | Redux Toolkit (sem Saga)          | Só para estado de UI (filtros do Monitoramento). Saga seria overengineering num MVP sem side effects complexos — React Query já cobre o assíncrono.                     |
+| Formulários     | React Hook Form + Zod             | Requisito da vaga + validação tipada reaproveitada entre form e API.                                                                                                    |
+| Mock backend    | Next.js Route Handlers (`/api/*`) | API REST real, consumida via HTTP (`fetch`), não uma simulação em memória do lado do cliente. Dados em memória com seed. Funciona na Vercel sem configuração adicional. |
+| Testes          | Jest + React Testing Library      | Diferencial citado no desafio.                                                                                                                                          |
+| CI              | GitHub Actions                    | Lint + type-check + testes + build a cada push/PR.                                                                                                                      |
+| Deploy          | Vercel                            | Deploy automático a partir do GitHub.                                                                                                                                   |
 
 Regra geral seguida no projeto: nenhuma biblioteca extra sem necessidade clara.
 
@@ -113,12 +113,14 @@ Todas centralizadas em `src/lib/domain/` (funções puras, sem I/O — são o al
 Foco em regras de negócio e no fluxo crítico — não em detalhes visuais (cor de botão, espaçamento etc.), que mudam com frequência e têm baixo valor de regressão.
 
 **Unitários** (`src/lib/domain/*.test.ts`, `src/lib/validations/*.test.ts`):
+
 - Máquina de estados: transições válidas, inválidas (pular etapa, retroceder) e ausência de próximo status após `ENTREGUE`.
 - Autorização de transporte: autorizado, não autorizado, cliente sem nenhum transporte autorizado.
 - Validação de OV: rejeita sem itens (com o código de erro correto), rejeita transporte não autorizado, aceita caso válido.
 - Schema Zod do formulário de OV: aceita payload válido, rejeita sem itens/sem cliente/quantidade não positiva.
 
 **Integração** (`src/components/orders/order-form.test.tsx`):
+
 - Renderiza o `OrderForm` real (React Hook Form + React Query reais), mockando só a camada de API (`apiClient`).
 - Fluxo: seleciona cliente → confirma que o select de transporte mostra **apenas** os tipos autorizados para aquele cliente → seleciona item → submete → confirma o payload enviado à API e o redirecionamento para a página da OV criada.
 
