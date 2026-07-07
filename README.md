@@ -1,36 +1,133 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# OVGS — Sistema de Gestão de Ordens de Venda
 
-## Getting Started
+Solução para o desafio técnico de gestão do ciclo de vida de Ordens de Venda (OVs), perfil **Frontend**: interface completa (Next.js/React) consumindo uma API REST mockada (Next.js Route Handlers, dados em memória).
 
-First, run the development server:
+![Tela de Monitoramento](docs/screenshot-monitoramento.png)
+
+**Deploy:** _a publicar (Fase 8)_
+
+## Sumário
+
+- [Como rodar](#como-rodar)
+- [Stack e por quê](#stack-e-por-quê)
+- [Arquitetura](#arquitetura)
+- [Modelagem do domínio](#modelagem-do-domínio)
+- [Regras de negócio implementadas](#regras-de-negócio-implementadas)
+- [Estratégia de testes](#estratégia-de-testes)
+- [Trade-offs e próximos passos](#trade-offs-e-próximos-passos)
+
+## Como rodar
+
+Requer Node.js 20+.
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+npm run dev       # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Outros comandos úteis:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+npm run build       # build de produção
+npm run lint        # ESLint
+npm run type-check  # tsc --noEmit
+npm test            # Jest + React Testing Library
+npm run format      # Prettier (--write)
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Não há variáveis de ambiente nem banco de dados externo: a "API" roda dentro do próprio processo Next.js (Route Handlers) com os dados em memória, recriados a cada start do servidor (seed automático).
 
-## Learn More
+## Stack e por quê
 
-To learn more about Next.js, take a look at the following resources:
+| Decisão | Escolha | Justificativa |
+|---|---|---|
+| Framework | Next.js 15 (App Router) | Requisito da vaga. App Router é o padrão atual. |
+| Linguagem | TypeScript (strict) | Requisito da vaga. Tipos do domínio compartilhados entre UI e mock API. |
+| UI | Tailwind CSS + shadcn/ui | Componentes acessíveis e consistentes sem custo de design. |
+| Server state | TanStack React Query | Cache, loading/error states e invalidação declarativa das chamadas à API. |
+| UI state global | Redux Toolkit (sem Saga) | Só para estado de UI (filtros do Monitoramento). Saga seria overengineering num MVP sem side effects complexos — React Query já cobre o assíncrono. |
+| Formulários | React Hook Form + Zod | Requisito da vaga + validação tipada reaproveitada entre form e API. |
+| Mock backend | Next.js Route Handlers (`/api/*`) | API REST real, consumida via HTTP (`fetch`), não uma simulação em memória do lado do cliente. Dados em memória com seed. Funciona na Vercel sem configuração adicional. |
+| Testes | Jest + React Testing Library | Diferencial citado no desafio. |
+| CI | GitHub Actions | Lint + type-check + testes + build a cada push/PR. |
+| Deploy | Vercel | Deploy automático a partir do GitHub. |
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Regra geral seguida no projeto: nenhuma biblioteca extra sem necessidade clara.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Arquitetura
 
-## Deploy on Vercel
+Fluxo de dependência em camadas, de baixo para cima:
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+```
+types/            (contratos do domínio: Customer, SalesOrder, AuditEvent...)
+   ↓
+lib/domain/       (regras de negócio puras: máquina de estados, validações)
+   ↓
+lib/mock-db.ts    (armazenamento em memória + seed)
+app/api/*         (Route Handlers REST: validação Zod + regras de domínio + auditoria)
+   ↓
+lib/api-client.ts (fetch tipado para a API)
+hooks/*           (React Query: cache, loading/error, invalidação)
+   ↓
+components/ · app/(dashboard)/*  (telas)
+```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+**Por que Route Handlers como mock, e não um mock só no cliente:** o desafio permite API simulada, mas pede "integração com APIs" e "tratamento de estados" como se fossem reais. Rodar a mock API como Route Handlers força o front a lidar com round-trip HTTP de verdade (latência, serialização JSON, status codes, erros 4xx/5xx) — o mesmo contrato que uma API real teria. Isso também tornou trivial adicionar auditoria e validação centralizada no "servidor", sem duplicar regras no cliente.
+
+**Por que React Query + Redux Toolkit, e por que sem Saga:** React Query resolve 100% do estado assíncrono (cache, retry, invalidação, loading/error) — não faz sentido replicar isso manualmente em reducers. Redux Toolkit fica só com o estado de UI que precisa ser compartilhado e refletido na URL (filtros do Monitoramento). Redux-Saga existe para orquestrar side effects complexos (concorrência, cancelamento, sagas de longa duração); neste projeto não há side effect que justifique isso — seria complexidade acidental.
+
+**Camadas da mock API:** cada rota em `app/api/*` segue o mesmo padrão — parse com Zod (DTO/validação de entrada) → regra de negócio (`lib/domain`) → mutação no "banco" (`lib/mock-db`) → registro de auditoria quando aplicável → resposta tipada. Erros de domínio (`DomainError`) e de validação (`ZodError`) são tratados de forma centralizada em `lib/api-response.ts`, que também produz o formato de erro `{ error: { code, message } }` consumido pelo `ApiError` no cliente.
+
+## Modelagem do domínio
+
+Tipos principais (`src/types/`): `Customer`, `TransportType`, `Item`, `SalesOrder` (com `SalesOrderItem[]` e `Schedule` opcional), `AuditEvent`.
+
+### Máquina de estados da Ordem de Venda
+
+```mermaid
+stateDiagram-v2
+    [*] --> CRIADA
+    CRIADA --> PLANEJADA
+    PLANEJADA --> AGENDADA: confirmar agendamento
+    AGENDADA --> EM_TRANSPORTE
+    EM_TRANSPORTE --> ENTREGUE
+    ENTREGUE --> [*]
+```
+
+Implementada como um mapa puro `Record<OrderStatus, OrderStatus | null>` (`canTransition`/`nextStatus` em `src/lib/domain/order-status.ts`). Adicionar um novo status no meio do fluxo não exige mudar lógica, só o mapa — é o "sem necessidade de alteração das regras de negócio existentes" pedido no desafio para novos tipos de transporte, aplicado aqui também ao fluxo de status.
+
+Importante: **`AGENDADA` só é alcançável confirmando um agendamento** (Central de Agendamento), nunca pelo botão genérico de avançar status — ver [Regras de negócio](#regras-de-negócio-implementadas).
+
+## Regras de negócio implementadas
+
+Todas centralizadas em `src/lib/domain/` (funções puras, sem I/O — são o alvo direto dos testes unitários):
+
+1. **Máquina de estados**: transições só na sequência `CRIADA → PLANEJADA → AGENDADA → EM_TRANSPORTE → ENTREGUE`; qualquer outra é rejeitada com erro tratado (toast na UI, `422` na API).
+2. **Transporte autorizado**: uma OV só pode ser criada/agendada com um `transportTypeId` presente em `customer.authorizedTransportTypeIds`. Validado no form (UX — o select de transporte só lista os autorizados) **e** na API (fonte da verdade).
+3. **OV válida**: 1 cliente, exatamente 1 transporte, mínimo 1 item — reforçado tanto pelo schema Zod quanto pela regra de domínio.
+4. **Agendamento**: só permitido quando status = `PLANEJADA` (confirmar leva a `AGENDADA`); reagendamento permitido enquanto não estiver `EM_TRANSPORTE`. Por isso o endpoint genérico de status (`PATCH /api/ordens/:id/status`) **rejeita explicitamente** qualquer tentativa de setar `AGENDADA` — esse status só é atingido via `PUT /api/ordens/:id/agendamento`, e a UI reflete isso trocando o botão "Avançar status" por "Agendar entrega" (leva à Central de Agendamento) quando a próxima etapa seria `AGENDADA`.
+5. **Auditoria**: a mock API registra um evento (`ORDER_CREATED`, `STATUS_CHANGED`, `SCHEDULE_CHANGED`) a cada criação de OV, mudança de status e mudança de agendamento, com estado anterior/posterior, timestamp e entidade afetada. Visível na timeline do detalhe da OV e na tela global de Auditoria.
+
+## Estratégia de testes
+
+Foco em regras de negócio e no fluxo crítico — não em detalhes visuais (cor de botão, espaçamento etc.), que mudam com frequência e têm baixo valor de regressão.
+
+**Unitários** (`src/lib/domain/*.test.ts`, `src/lib/validations/*.test.ts`):
+- Máquina de estados: transições válidas, inválidas (pular etapa, retroceder) e ausência de próximo status após `ENTREGUE`.
+- Autorização de transporte: autorizado, não autorizado, cliente sem nenhum transporte autorizado.
+- Validação de OV: rejeita sem itens (com o código de erro correto), rejeita transporte não autorizado, aceita caso válido.
+- Schema Zod do formulário de OV: aceita payload válido, rejeita sem itens/sem cliente/quantidade não positiva.
+
+**Integração** (`src/components/orders/order-form.test.tsx`):
+- Renderiza o `OrderForm` real (React Hook Form + React Query reais), mockando só a camada de API (`apiClient`).
+- Fluxo: seleciona cliente → confirma que o select de transporte mostra **apenas** os tipos autorizados para aquele cliente → seleciona item → submete → confirma o payload enviado à API e o redirecionamento para a página da OV criada.
+
+Rodar: `npm test`. CI roda a mesma suíte a cada push/PR (`.github/workflows/ci.yml`).
+
+## Trade-offs e próximos passos
+
+- **Dados em memória**: o "banco" (`lib/mock-db.ts`) vive num `globalThis` do processo Next.js e é resseedado a cada reinício/deploy. Adequado para o escopo do desafio; um backend real usaria Postgres/Prisma.
+- **Sem autenticação/autorização**: fora do escopo do desafio de frontend; a API não distingue usuários.
+- **Paginação**: as listagens (clientes, ordens, auditoria) carregam tudo de uma vez — aceitável para o volume de dados de demonstração, mas não escalaria para milhares de registros sem paginação/scroll infinito no backend.
+- **Filtros do Monitoramento**: guardados no Redux e refletidos na URL via `router.replace`; funciona bem para o volume atual, mas numa base maior os filtros (especialmente por cliente/transporte) deveriam ser resolvidos no backend com índices, não com `.filter()` em memória.
+- **Com mais tempo, o próximo passo seria**: paginação server-side na listagem de Ordens de Venda e Auditoria, testes de integração cobrindo also o fluxo de agendamento/reagendamento, e um modo de tema escuro com toggle na UI (as variáveis CSS já existem, falta o controle).
