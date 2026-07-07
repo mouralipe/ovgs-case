@@ -123,7 +123,7 @@ export const apiClient = {
       }),
   },
   audit: {
-    list: (entidade?: string) =>
-      request<AuditEvent[]>(`/auditoria${buildQuery({ entidade })}`),
+    list: (filters: { entidade?: string; entidadeId?: string } = {}) =>
+      request<AuditEvent[]>(`/auditoria${buildQuery(filters)}`),
   },
 }

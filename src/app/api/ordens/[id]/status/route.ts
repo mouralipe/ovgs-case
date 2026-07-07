@@ -30,6 +30,13 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       )
     }
 
+    if (newStatus === "AGENDADA") {
+      throw new DomainError(
+        "O status Agendada só pode ser atingido confirmando um agendamento na Central de Agendamento.",
+        "SCHEDULE_REQUIRED_FOR_AGENDADA",
+      )
+    }
+
     const previousState = { ...order }
     const updated = { ...order, status: newStatus, updatedAt: nowIso() }
     db.salesOrders[index] = updated
