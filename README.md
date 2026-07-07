@@ -4,7 +4,7 @@ Solução para o desafio técnico de gestão do ciclo de vida de Ordens de Venda
 
 ![Tela de Monitoramento](docs/screenshot-monitoramento.png)
 
-**Deploy:** _a publicar (Fase 8)_
+**Deploy:** [ovgs-case.vercel.app](https://ovgs-case.vercel.app/)
 
 ## Sumário
 
