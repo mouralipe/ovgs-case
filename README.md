@@ -13,7 +13,10 @@ Solução para o desafio técnico de gestão do ciclo de vida de Ordens de Venda
 - [Arquitetura](#arquitetura)
 - [Modelagem do domínio](#modelagem-do-domínio)
 - [Regras de negócio implementadas](#regras-de-negócio-implementadas)
+- [Estratégia de persistência](#estratégia-de-persistência)
 - [Estratégia de testes](#estratégia-de-testes)
+- [Considerações sobre escalabilidade](#considerações-sobre-escalabilidade)
+- [Considerações sobre performance](#considerações-sobre-performance)
 - [Trade-offs e próximos passos](#trade-offs-e-próximos-passos)
 
 ## Como rodar
@@ -108,6 +111,12 @@ Todas centralizadas em `src/lib/domain/` (funções puras, sem I/O — são o al
 4. **Agendamento**: só permitido quando status = `PLANEJADA` (confirmar leva a `AGENDADA`); reagendamento permitido enquanto não estiver `EM_TRANSPORTE`. Por isso o endpoint genérico de status (`PATCH /api/ordens/:id/status`) **rejeita explicitamente** qualquer tentativa de setar `AGENDADA` — esse status só é atingido via `PUT /api/ordens/:id/agendamento`, e a UI reflete isso trocando o botão "Avançar status" por "Agendar entrega" (leva à Central de Agendamento) quando a próxima etapa seria `AGENDADA`.
 5. **Auditoria**: a mock API registra um evento (`ORDER_CREATED`, `STATUS_CHANGED`, `SCHEDULE_CHANGED`) a cada criação de OV, mudança de status e mudança de agendamento, com estado anterior/posterior, timestamp e entidade afetada. Visível na timeline do detalhe da OV e na tela global de Auditoria.
 
+## Estratégia de persistência
+
+Não há banco de dados: `src/lib/mock-db.ts` mantém todo o estado (clientes, transportes, itens, OVs, auditoria) num objeto guardado em `globalThis`, populado por um seed determinístico na primeira leitura. Isso é o que permite o requisito de "API REST real" sem exigir infraestrutura (Postgres, Docker etc.) — trade-off explícito do perfil Frontend, documentado abaixo.
+
+Consequência direta: os dados **não sobrevivem** a um reinício do processo (dev) ou a uma nova invocação fria da função serverless (produção na Vercel) — cada uma delas resseeda o mock-db do zero. Para o propósito do desafio (demonstrar modelagem, regras de negócio e integração real via HTTP) isso é aceitável; um backend de verdade substituiria só a camada `lib/mock-db.ts` por Prisma/TypeORM sobre Postgres, mantendo `lib/domain` e os Route Handlers praticamente intactos — é exatamente a fronteira que a arquitetura em camadas foi desenhada para isolar.
+
 ## Estratégia de testes
 
 Foco em regras de negócio e no fluxo crítico — não em detalhes visuais (cor de botão, espaçamento etc.), que mudam com frequência e têm baixo valor de regressão.
@@ -126,9 +135,26 @@ Foco em regras de negócio e no fluxo crítico — não em detalhes visuais (cor
 
 Rodar: `npm test`. CI roda a mesma suíte a cada push/PR (`.github/workflows/ci.yml`).
 
+## Considerações sobre escalabilidade
+
+O gargalo real desta solução não é o frontend, é o mock-db em memória: listagens de clientes, ordens e auditoria carregam a coleção inteira e filtram com `.filter()`/`.find()` no cliente ou dentro do Route Handler. Isso escala bem até algumas centenas de registros (o volume de uma demo) e para de escalar em produção com milhares de OVs.
+
+Se o volume crescesse, os pontos a mudar seriam, em ordem de impacto:
+
+1. **Paginação/filtros server-side** nas listagens (`/api/ordens`, `/api/auditoria`) — hoje o filtro por status/cliente/transporte já acontece no servidor (query params), mas sem paginação; um banco real com índices resolveria isso sem mudar o contrato da API.
+2. **React Query já isola o front dessa mudança**: como todo acesso a dados passa pelos hooks em `src/hooks/`, trocar "carrega tudo" por "carrega paginado" é uma mudança localizada nesses hooks + nos componentes de tabela, não uma reescrita.
+3. **Redux só guarda os filtros, não os dados** — o estado que cresce com o volume (as OVs em si) vive inteiramente no cache do React Query, que tem estratégias de invalidação/GC prontas; o Redux não seria um gargalo de memória mesmo com mais dados.
+
+## Considerações sobre performance
+
+- **Renderização**: a maioria das páginas (`/`, `/ordens`, `/cadastros/*`, `/auditoria`) é gerada estaticamente no build (`○` no output do `next build`) e hidratada no cliente; só as rotas dinâmicas (`/ordens/[id]`, `/api/*`) são server-rendered sob demanda.
+- **Cache de rede**: React Query evita refetch redundante (`staleTime` configurado no `QueryClientProvider`) e invalida seletivamente por `queryKey` só o que realmente mudou após uma mutação (ex.: criar uma OV invalida a lista de ordens e de auditoria, não clientes/transportes/itens).
+- **Bundle**: shadcn/ui gera componentes locais (não uma lib monolítica importada inteira) e o Tailwind remove no build todo CSS não utilizado — não há import de biblioteca de UI completa "por precaução".
+- **Sem otimização prematura**: não há memoização manual (`useMemo`/`useCallback`) espalhada pelo código — o volume de dados e a profundidade da árvore de componentes deste projeto não justificam o custo de legibilidade disso; seria a primeira coisa a revisitar com profiling real caso a Central de Agendamento ou o Monitoramento ficassem perceptivelmente lentos com mais dados.
+
 ## Trade-offs e próximos passos
 
-- **Dados em memória**: o "banco" (`lib/mock-db.ts`) vive num `globalThis` do processo Next.js e é resseedado a cada reinício/deploy. Adequado para o escopo do desafio; um backend real usaria Postgres/Prisma.
+- **Dados em memória**: ver [Estratégia de persistência](#estratégia-de-persistência) — é o trade-off mais visível do projeto.
 - **Sem autenticação/autorização**: fora do escopo do desafio de frontend; a API não distingue usuários.
 - **Paginação**: as listagens (clientes, ordens, auditoria) carregam tudo de uma vez — aceitável para o volume de dados de demonstração, mas não escalaria para milhares de registros sem paginação/scroll infinito no backend.
 - **Filtros do Monitoramento**: guardados no Redux e refletidos na URL via `router.replace`; funciona bem para o volume atual, mas numa base maior os filtros (especialmente por cliente/transporte) deveriam ser resolvidos no backend com índices, não com `.filter()` em memória.
